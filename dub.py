@@ -8,7 +8,9 @@ import importlib
 import logging
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from common.pipeline import StageContext, StageDefinition, stages_from
 
@@ -32,31 +34,39 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def load_stage(stage: StageDefinition):
+StageCallable = Callable[[StageContext], Any]
+StageLoader = Callable[[StageDefinition], StageCallable]
+
+
+def load_stage(stage: StageDefinition) -> StageCallable:
     try:
         module = importlib.import_module(stage.module_name)
     except ModuleNotFoundError as exc:
         if exc.name in {"stages", stage.module_name}:
             raise StageNotImplementedError(
-                f"stage {stage.number} ({stage.name}) not implemented yet"
+                f"stage not implemented yet: {stage.number} ({stage.name})"
             ) from exc
         raise
     run = getattr(module, "run", None)
     if not callable(run):
         raise StageNotImplementedError(
-            f"stage {stage.number} ({stage.name}) not implemented yet: missing run(ctx)"
+            f"stage not implemented yet: {stage.number} ({stage.name}) is missing run(ctx)"
         )
     return run
 
 
-def run_pipeline(ctx: StageContext, start_stage: int) -> dict[str, str]:
+def run_pipeline(
+    ctx: StageContext,
+    start_stage: int,
+    stage_loader: StageLoader = load_stage,
+) -> dict[str, str]:
     statuses = {language: "pending" for language in ctx.target_languages}
     selected = stages_from(start_stage)
 
     for stage in (item for item in selected if not item.per_language):
         ctx.logger.info("Stage %d/7: %s", stage.number, stage.name)
         try:
-            load_stage(stage)(ctx)
+            stage_loader(stage)(ctx)
         except Exception as exc:
             ctx.logger.error("%s", exc)
             reason = f"failed at stage {stage.number} ({stage.name}): {exc}"
@@ -68,13 +78,19 @@ def run_pipeline(ctx: StageContext, start_stage: int) -> dict[str, str]:
         try:
             for stage in language_stages:
                 ctx.logger.info("[%s] Stage %d/7: %s", language, stage.number, stage.name)
-                load_stage(stage)(language_ctx)
+                stage_loader(stage)(language_ctx)
         except Exception as exc:
             ctx.logger.error("[%s] %s", language, exc)
             statuses[language] = f"failed at stage {stage.number} ({stage.name}): {exc}"
         else:
             statuses[language] = "completed"
     return statuses
+
+
+def exit_code_for(statuses: dict[str, str]) -> int:
+    """Return success when at least one requested language completed."""
+
+    return 1 if all(status != "completed" for status in statuses.values()) else 0
 
 
 def main() -> int:
@@ -105,7 +121,7 @@ def main() -> int:
         print(f"  {language}: {status}")
     print(f"Elapsed time: {elapsed:.2f}s")
 
-    return 1 if all(status != "completed" for status in statuses.values()) else 0
+    return exit_code_for(statuses)
 
 
 if __name__ == "__main__":

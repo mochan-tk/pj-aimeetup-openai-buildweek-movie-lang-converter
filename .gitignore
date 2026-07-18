@@ -3,15 +3,6 @@
 # plan.md is a per-session cache, never committed (.github/skills/session-orchestration/SKILL.md).
 plan.md
 
-# Generated pipeline artifacts
-work/
-out/
-assets/testclip.mp4
-
-# Python bytecode
-__pycache__/
-*.py[cod]
-
 # OS cruft
 .DS_Store
 Thumbs.db
