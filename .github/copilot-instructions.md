@@ -12,7 +12,7 @@ adds the operational details needed to work efficiently in this repository.
 ## Product — FUKIKAERU
 
 CLI that turns one local video into per-language dubbed deliverables the
-creator owns as plain files, using only their own OpenAI API key:
+creator owns as plain files, using their Azure OpenAI/Foundry resource key:
 
     python dub.py input.mp4 --to en,ko
 
@@ -24,9 +24,10 @@ Per target language `{lang}` it produces, under `out/`:
 - `dub_{lang}.m4a` — audio-only track for YouTube multi-language audio upload
 
 Pitch: "record once, ship to YouTube, Reels and TikTok in every language."
-Read `docs/agreements/requirements.md` (REQ IDs) and
+Read `docs/agreements/requirements.md` (REQ IDs),
 `docs/agreements/adr-0001-pipeline.md` (7-stage pipeline, degradation order,
-TTS replaceability) before designing anything.
+TTS replaceability), and `docs/agreements/adr-0002-azure-openai.md` (canonical
+provider contract) before designing anything.
 
 ## Repository layout
 
@@ -46,7 +47,14 @@ Run steps in this order. Do not improvise alternative commands when these work.
 1. Python 3.11+ (`python3 --version`).
 2. `pip install openai` — the only hard Python dependency. Once `requirements.txt` exists, `pip install -r requirements.txt`.
 3. `ffmpeg -version && ffprobe -version` — both required. The cloud agent environment installs ffmpeg and Noto CJK fonts via `.github/workflows/copilot-setup-steps.yml`; locally use `brew install ffmpeg` or `apt-get install ffmpeg fonts-noto-cjk`.
-4. `OPENAI_API_KEY` must be set. In the cloud agent environment it is provided as a secret and internet access is enabled. Verification runs against real APIs — never mock OpenAI calls or ffmpeg in verification.
+4. Azure OpenAI configuration is mandatory and fail-closed:
+   - `OPENAI_BASE_URL` must be an Azure endpoint ending in `/openai/v1/`, for example `https://<resource-name>.openai.azure.com/openai/v1/`. A missing or non-Azure value must never fall back to the public OpenAI endpoint.
+   - `OPENAI_API_KEY` contains the Azure OpenAI/Foundry resource key.
+   - `AZURE_OPENAI_CHAT_DEPLOYMENT`, `AZURE_OPENAI_TRANSCRIBE_DEPLOYMENT`, and `AZURE_OPENAI_TTS_DEPLOYMENT` are required deployment aliases and are passed as each corresponding API call's `model` value. Azure deployment names are not necessarily underlying model IDs.
+   - Chat and Structured Outputs use GA v1. A separate audio client uses `AZURE_OPENAI_AUDIO_API_VERSION=preview` for `/audio/transcriptions` and `/audio/speech`.
+   - The chat deployment must support Structured Outputs, the transcription deployment must be Whisper with `verbose_json` segments, and the TTS deployment must be `gpt-4o-mini-tts` with style instructions.
+   - A single-resource setup requires a region supporting every selected deployment, such as East US 2. The current TTS deployment uses Global Standard and may process outside the resource region; data residency approval is a human gate.
+   Key-based authentication is the hackathon path. Microsoft Entra ID is the recommended production follow-up and is out of scope. Verification runs against real Azure APIs — never mock Azure calls or ffmpeg in verification. Never commit a key, resource hostname, subscription ID, real deployment name, or deployment-specific credential.
 5. Test asset policy: while `assets/sample.mp4` is not yet committed, generate the synthetic clip and verify against it with real APIs: `python scripts/make_test_video.py` → `assets/testclip.mp4` (about 20 s, 1280x720 `testsrc2` color bars + Japanese TTS narration). When `assets/sample.mp4` appears on main, rerun the end-to-end on it.
 6. End-to-end: `python dub.py assets/sample.mp4 --to en` (then `--to en,ko`; a 90 s input with two languages must finish in ≤ 10 min, REQ-006).
 7. Output checks:
@@ -71,7 +79,7 @@ Run steps in this order. Do not improvise alternative commands when these work.
 - Stages 1-2 run once per input; stages 3-7 run per language inside the
   fan-out. One language's exception is caught, logged, and never stops the
   others (REQ-008).
-- TTS goes through the `Synthesizer` protocol in `common/synth.py`
+- Azure TTS goes through the `Synthesizer` protocol in `common/synth.py`
   (ElevenLabs-swappable, see ADR-0001) with `asyncio.Semaphore(5)` and
   exponential backoff on 429 (REQ-011).
 - ffmpeg is invoked via `subprocess` (no ffmpeg Python bindings). Log every
