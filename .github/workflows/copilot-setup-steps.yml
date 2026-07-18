@@ -2,6 +2,11 @@
 # environment so it can build and test without exploring. Keep in sync with
 # the "validated commands" section of .github/copilot-instructions.md and
 # with ci.yml. The job name MUST be exactly `copilot-setup-steps`.
+#
+# FUKIKAERU needs: Python 3.11, ffmpeg/ffprobe, Noto CJK fonts (burned-in
+# subtitles for ja/ko), and the openai package. The OPENAI_API_KEY secret
+# and internet access are configured in the agent environment settings,
+# not in this file.
 name: "Copilot Setup Steps"
 
 on:
@@ -19,15 +24,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # CUSTOMIZE: add the project's toolchain setup. Examples:
-      #
-      # - uses: actions/setup-node@v4
-      #   with: { node-version: 22, cache: npm }
-      # - run: npm ci
-      #
-      # - uses: actions/setup-python@v5
-      #   with: { python-version: "3.12" }
-      # - run: pip install --upgrade platformio
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-      - name: Placeholder
-        run: echo "Add project setup steps here (see comments above)."
+      - name: Install ffmpeg and Noto CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install openai
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
